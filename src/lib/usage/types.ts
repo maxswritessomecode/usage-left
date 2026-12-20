@@ -24,6 +24,7 @@ export type ToolUsage = {
   summary: string;
   windows: UsageWindow[];
   notes?: string;
+  claudeHistoryAt?: string;
   source: "live" | "sample";
 };
 

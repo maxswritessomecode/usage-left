@@ -151,3 +151,28 @@ test("Antigravity keeps four windows and OpenCode deduplicates active keys", asy
     "Gemini weekly", "Gemini 5-hour", "Claude / GPT weekly", "Claude / GPT 5-hour",
   ]);
 });
+
+test("Claude desktop uses the newest dated sample and preserves zero usage", async () => {
+  const now = Date.now();
+  const samples = [
+    { t: now, u: { fh: 0, sd: 37 } },
+    { t: now - 3600000, u: { fh: 80, sd: 19 } },
+    { t: now + 1000, u: {} },
+  ];
+  const { claudeHistoryFallback } = load("src/lib/usage/collect.ts", {
+    "./sample": sample, "./reset": reset,
+    "node:child_process": { execFile: assert.fail },
+    "node:util": { promisify }, "node:path": path,
+    "node:os": { homedir: () => "/fixture" },
+    "node:fs/promises": {
+      readFile: async (file) => {
+        assert.equal(path.basename(file), "plan-usage-history.json");
+        return JSON.stringify({ samples });
+      },
+    },
+  }, { fetch: assert.fail });
+  const tool = await claudeHistoryFallback();
+  assert.deepEqual(tool.windows.map((w) => w.remainingPercent), [100, 63]);
+  assert.equal(tool.claudeHistoryAt, new Date(now).toISOString());
+  assert.match(reset.currentReading(tool, now + 7200000).summary, /2h ago/);
+});

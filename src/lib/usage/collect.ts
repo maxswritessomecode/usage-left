@@ -1168,15 +1168,24 @@ async function readClaudeToken(): Promise<string | null> {
   return stringField(creds, ["claudeAiOauth", "accessToken"]);
 }
 
-async function claudeHistoryFallback(): Promise<ToolUsage | null> {
+export async function claudeHistoryFallback(): Promise<ToolUsage | null> {
   const history = asRecord(
     await readJson(
       home("Library", "Application Support", "Claude", "plan-usage-history.json"),
     ),
   );
   const samples = Array.isArray(history?.samples) ? history.samples : [];
-  const last = asRecord(samples.at(-1));
-  const usage = asRecord(last?.u);
+  let sampledAt = "";
+  let usage: Record<string, unknown> | null = null;
+  for (const sample of samples) {
+    const row = asRecord(sample);
+    const at = isoFromUnknown(row?.t);
+    const entry = asRecord(row?.u);
+    if (!at || at < sampledAt || !entry) continue;
+    if (asNumber(entry.fh) === null && asNumber(entry.sd) === null) continue;
+    sampledAt = at;
+    usage = entry;
+  }
   if (!usage) return null;
   const windows: UsageWindow[] = [];
   const five = asNumber(usage.fh);
@@ -1196,7 +1205,6 @@ async function claudeHistoryFallback(): Promise<ToolUsage | null> {
     });
   }
   if (windows.length === 0) return null;
-  const sampledAt = isoFromUnknown(last?.t);
   return {
     id: "claude",
     name: "Claude Code",
@@ -1205,9 +1213,7 @@ async function claudeHistoryFallback(): Promise<ToolUsage | null> {
     installed: true,
     summary: summaryFromWindows(windows, "Claude desktop usage history"),
     windows,
-    notes: sampledAt
-      ? `From Claude desktop history sampled ${sampledAt}.`
-      : "From Claude desktop usage history.",
+    claudeHistoryAt: sampledAt,
     source: "live",
   };
 }

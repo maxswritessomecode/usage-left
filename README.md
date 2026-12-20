@@ -2,6 +2,8 @@
 
 See how much AI allowance you have left, when it resets, and which local runtimes are ready. Click a summary to filter the dashboard, switch between countdowns and reset times, or open **Widget** for a compact view.
 
+Use **Manage tools** to choose what appears in cards, counts and the widget. Live mode initially hides Ollama and LM Studio when other tools are detected. Preferences stay in this browser. Hidden tools still refresh. Idle runtimes are excluded from Attention. Live readings update in place every five minutes and when you return to stale readings.
+
 ![Usage left dashboard with fictional sample readings](docs/preview.png)
 
 ## Try it locally
@@ -46,7 +48,7 @@ OpenCode checks active plaintext credentials in its existing read-only SQLite st
 
 Live mode contacts the corresponding usage endpoints and runs installed CLIs under your user account. The dashboard has no Keychain lookup or token decryption. It returns usage summaries to the browser and keeps credentials on the server. Third-party CLIs manage their own sign-ins.
 
-Readings are cached in memory for up to 60 seconds. **Refresh** requests a new reading. The page checks for expired windows every 15 seconds and requests an update after a reset. A fallback reading can be older than the dashboard's update time.
+Readings are cached in memory for up to 60 seconds. **Refresh** requests a new reading. The page checks for expired windows every 15 seconds and requests an update after a reset. Claude shows both usage and remaining allowance. When using Claude desktop history, the dashboard checks the local file every minute and on focus. The recorded time is when Claude saved the reading, which can be older than the dashboard's update time.
 
 ## Development checks
 

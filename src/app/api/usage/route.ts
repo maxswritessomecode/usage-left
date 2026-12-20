@@ -1,4 +1,4 @@
-import { collectUsage } from "@/lib/usage/collect";
+import { claudeHistoryFallback, collectUsage } from "@/lib/usage/collect";
 import { sampleSnapshot } from "@/lib/usage/sample";
 
 export async function GET(request: Request) {
@@ -22,8 +22,11 @@ export async function GET(request: Request) {
   }
 
   try {
-    const refresh = new URL(request.url).searchParams.get("refresh") === "1";
-    return Response.json(await collectUsage(refresh), { headers });
+    const params = new URL(request.url).searchParams;
+    if (params.get("source") === "claude-history") {
+      return Response.json(await claudeHistoryFallback(), { headers });
+    }
+    return Response.json(await collectUsage(params.get("refresh") === "1"), { headers });
   } catch {
     return new Response(null, { status: 503, headers });
   }

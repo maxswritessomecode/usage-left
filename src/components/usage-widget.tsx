@@ -76,6 +76,7 @@ export function UsageWidget({ snapshot, tools, loading, error, refresh }: Widget
             <Button variant="ghost" size="icon" onClick={() => popup.close()} aria-label="Close widget"><X /></Button>
           </header>
           {error && <p role="alert">{error}</p>}
+          {!tools.length && <p>Show tools from Manage tools on the dashboard.</p>}
           {tools.map((tool) => {
             const lowest = tool.windows.filter((w) => w.remainingPercent !== null)
               .sort((a, b) => Number(a.remainingPercent) - Number(b.remainingPercent))[0];
@@ -86,12 +87,12 @@ export function UsageWidget({ snapshot, tools, loading, error, refresh }: Widget
                     {lowest ? `${lowest.remainingPercent}% left` : tool.kind === "local" && tool.status === "offline" ? "Idle" : tool.status}
                   </span>
                   {tool.name}
-                  <span className="block pl-4 text-xs text-muted-foreground">{lowest?.label ?? tool.summary}</span>
+                  <span className="block pl-4 text-xs text-muted-foreground">{tool.claudeHistoryAt ? tool.summary : lowest?.label ?? tool.summary}</span>
                 </summary>
                 {tool.windows.map((w, i) => (
                   <div key={i} className="flex justify-between gap-2 py-1 pl-4 text-xs">
                     <span>{w.label}</span>
-                    <span>{w.remainingPercent === null ? w.detail ?? "Unknown" : `${w.remainingPercent}%`}</span>
+                    <span>{w.remainingPercent === null ? w.detail ?? "Unknown" : tool.id === "claude" ? `${100 - w.remainingPercent}% used · ${w.remainingPercent}% left` : `${w.remainingPercent}% left`}</span>
                   </div>
                 ))}
                 {tool.notes && <p className="pl-4 text-xs text-muted-foreground">{tool.notes}</p>}

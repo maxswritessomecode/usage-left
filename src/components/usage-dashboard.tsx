@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, Asterisk, Box, Braces, ChevronUp, Clock3,
-  Cpu, Database, Gauge, Layers3, Orbit, RefreshCw, Terminal, Timer,
+  Cpu, Database, Gauge, Layers3, Orbit, RefreshCw, SlidersHorizontal, Terminal, Timer,
 } from "lucide-react";
 import { UsageWidget } from "./usage-widget";
 import { Button } from "@/components/ui/button";
@@ -37,8 +37,21 @@ const toolIcons = {
   opencode: Braces, omlx: Layers3, ollama: Box, lmstudio: Database,
 };
 
+const hiddenToolsKey = "usage-left.hidden-tools";
+const spareRuntimes = ["ollama", "lmstudio"];
+
+function readHiddenTools(): string[] | null {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(hiddenToolsKey) ?? "null");
+    if (Array.isArray(ids) && ids.every((id) => typeof id === "string")) return ids;
+  } catch {
+    // Browser storage may be blocked.
+  }
+  return null;
+}
+
 function matches(tool: ToolUsage, filter: Filter) {
-  if (filter === "attention") return tool.status !== "ok";
+  if (filter === "attention") return tool.status !== "ok" && tool.status !== "offline";
   return filter === "all" || tool.kind === filter;
 }
 
@@ -49,7 +62,27 @@ export function UsageDashboard() {
   const [filter, setFilter] = useState<Filter>("all");
   const [now, setNow] = useState(0);
 
+  const [managing, setManaging] = useState(false);
+  const [preferences, setPreferences] = useState<string[] | null>(null);
+  const [temporary, setTemporary] = useState(false);
+  const defaults = snapshot?.mode === "live" && snapshot.tools.some((tool) => !spareRuntimes.includes(tool.id))
+    ? spareRuntimes : [];
+  const hidden = preferences ?? defaults;
+
+  function saveHidden(ids: string[]) {
+    setPreferences(ids);
+    try {
+      localStorage.setItem(hiddenToolsKey, JSON.stringify(ids));
+      setTemporary(false);
+    } catch {
+      setTemporary(true);
+    }
+  }
+
+  const refreshing = useRef(false);
   async function load() {
+    if (refreshing.current) return;
+    refreshing.current = true;
     setLoading(true);
     setError(null);
     try {
@@ -63,6 +96,7 @@ export function UsageDashboard() {
     } catch {
       setError("Could not load usage. Refresh to try again.");
     } finally {
+      refreshing.current = false;
       setLoading(false);
     }
   }
@@ -76,6 +110,7 @@ export function UsageDashboard() {
       })
       .then((data) => {
         if (!cancelled) {
+          setPreferences(readHiddenTools());
           setSnapshot(data);
           setNow(Date.now());
         }
@@ -91,25 +126,65 @@ export function UsageDashboard() {
     };
   }, []);
 
+  const historyAt = snapshot?.tools.find((tool) => tool.id === "claude")?.claudeHistoryAt;
+  useEffect(() => {
+    if (!historyAt || loading) return;
+    // Check only the desktop file. Do not poll account endpoints or run other CLIs.
+    const controller = new AbortController();
+    async function checkHistory() {
+      try {
+        const response = await fetch("/api/usage?source=claude-history", {
+          ...requestOptions, signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const updated: ToolUsage | null = await response.json();
+        if (!updated?.claudeHistoryAt || controller.signal.aborted) return;
+        const timestamp = updated.claudeHistoryAt;
+        setSnapshot((previous) => {
+          if (!previous || previous.mode !== "live") return previous;
+          const old = previous.tools.find((tool) => tool.id === "claude");
+          if (!old?.claudeHistoryAt || timestamp <= old.claudeHistoryAt) return previous;
+          return { ...previous, tools: previous.tools.map((tool) => tool === old ? updated : tool) };
+        });
+      } catch {
+        // Keep showing the timestamp of the last successful reading.
+      }
+    }
+    const timer = setInterval(checkHistory, 60_000);
+    window.addEventListener("focus", checkHistory);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener("focus", checkHistory);
+    };
+  }, [historyAt, loading]);
+
   const [relative, setRelative] = useState(true);
   useEffect(() => {
-    if (!snapshot) return;
-    const timer = setInterval(() => {
+    if (!snapshot || loading) return;
+    const check = () => {
       const time = Date.now();
       setNow(time);
-      if (snapshot.tools.some((tool) => hasReset(tool, time))) {
-        clearInterval(timer);
+      const stale = snapshot.mode === "live" && time - Date.parse(snapshot.collectedAt) >= 300_000;
+      if (error || stale || snapshot.tools.some((tool) => hasReset(tool, time))) {
         void load();
       }
-    }, 15_000);
-    return () => clearInterval(timer);
-  }, [snapshot]);
+    };
+    const timer = setInterval(check, error ? 60_000 : 15_000);
+    window.addEventListener("focus", check);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", check);
+    };
+  }, [snapshot, loading, error]);
 
   const time = Math.max(now, snapshot ? Date.parse(snapshot.collectedAt) : 0);
-  const readings = useMemo(
+  const allReadings = useMemo(
     () => snapshot?.tools.map((tool) => currentReading(tool, time)) ?? [],
     [snapshot, time],
   );
+  const readings = allReadings.filter((tool) => !hidden.includes(tool.id));
+  const hiddenCount = allReadings.length - readings.length;
   const tools = readings.filter((tool) => matches(tool, filter));
 
   return (
@@ -143,10 +218,41 @@ export function UsageDashboard() {
           </span>
           <span>{snapshot.mode === "sample"
             ? "Preview only. No live account readings."
-            : "Read on this Mac"}</span>
+            : "Refreshes every 5 min"}</span>
+          <button type="button" className="time-toggle ml-auto hover:text-foreground"
+            aria-expanded={managing} aria-controls="manage-tools" onClick={() => setManaging(!managing)}>
+            <SlidersHorizontal size={14} />
+            Manage tools{hiddenCount > 0 && ` · ${hiddenCount} hidden`}
+          </button>
           <span className="basis-full pt-1 sm:hidden">Updated {formatWhen(snapshot.collectedAt, true)}</span>
         </div>
       )}
+
+      <section id="manage-tools" hidden={!managing} aria-label="Tool visibility"
+        className="rounded-xl border bg-card p-4 text-sm">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="font-semibold">Show on dashboard and widget</h2>
+          <button className="text-xs text-[var(--mint)] disabled:opacity-50"
+            disabled={!hiddenCount} onClick={() => saveHidden([])}>Show all</button>
+        </div>
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+          {allReadings.map(({ id, name }) => (
+            <label key={id} className="flex cursor-pointer items-center gap-2 rounded-lg border p-2 hover:bg-muted">
+              <input type="checkbox" className="size-4 accent-[var(--mint)]"
+                checked={!hidden.includes(id)}
+                onChange={(event) => saveHidden(event.target.checked
+                  ? hidden.filter((item) => item !== id) : [...hidden, id])} />
+              {name}
+            </label>
+          ))}
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-3">
+          <span className="text-xs text-muted-foreground">
+            {temporary ? "Changes last until you reload." : "Saved in this browser."} Hidden tools still refresh.
+          </span>
+          <Button variant="outline" onClick={() => setManaging(false)}>Done</Button>
+        </div>
+      </section>
 
       {error ? (
         <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm">
@@ -157,7 +263,7 @@ export function UsageDashboard() {
       <section aria-label="Filter by summary" className="grid grid-cols-3 gap-2 sm:gap-4">
         {metrics.map(({ key, label, icon: Icon }) => {
           const count = snapshot ? readings.filter((tool) => matches(tool, key)).length : undefined;
-          const total = snapshot?.tools.length ?? 0;
+          const total = readings.length;
           return (
             <button key={key} className="metric" data-filter={key}
               aria-pressed={filter === key}
@@ -209,12 +315,14 @@ export function UsageDashboard() {
         </div>
       ) : null}
 
-      {!loading && tools.length === 0 ? (
+      {snapshot && tools.length === 0 ? (
         <Card>
           <CardHeader>
-            <CardTitle>No tools in this view</CardTitle>
+            <CardTitle>{!readings.length ? "All tools are hidden" :
+              filter === "attention" ? "Nothing needs attention" : "No tools in this view"}</CardTitle>
             <CardDescription>
-              Switch filters, or refresh after signing in to a tool.
+              {!readings.length ? "Open Manage tools to show them again." :
+                filter === "attention" ? "Idle runtimes are excluded." : "Switch filters or check Manage tools."}
             </CardDescription>
           </CardHeader>
         </Card>
@@ -256,8 +364,11 @@ function ToolCard({ tool, now }: { tool: ToolUsage; now: number | null }) {
             return (
               <div key={label + index} className="meter space-y-2" data-level={level}>
                 <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
-                  <span>{label}</span>
+                  <span>{tool.id === "claude" && label === "5-hour" ? "Session (5-hour)" : label}</span>
                   <span className="amount text-right font-mono text-[13px] font-medium">
+                    {tool.id === "claude" && percent !== null && (
+                      <span className="text-muted-foreground">{100 - percent}% used · </span>
+                    )}
                     {percent === null ? (detail ?? "Unknown") : `${percent}% left`}
                   </span>
                 </div>
